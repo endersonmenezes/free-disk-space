@@ -53,6 +53,7 @@ All runners are tested on every push via the [CI workflow](https://github.com/en
 | `rm_cmd` | Removal command: `rm` (safe) or `rmz` (faster) | No | `rm` |
 | `rmz_version` | Version of rmz to use (required if `rm_cmd=rmz`) | No | `3.2.1` |
 | `rmz_sha256` | SHA-256 checksum for rmz; required for versions without a pinned checksum | No | `""` |
+| `strict` | Enable strict checks (currently `rmz` setup) | No | `false` |
 | `testing` | Testing mode (echoes commands instead of running) | No | `false` |
 
 ## What's New in v4 🚀
@@ -194,6 +195,10 @@ For faster file deletion, you can use `rmz` instead of the default `rm` command:
 **Note:** `rmz` is a Rust-based alternative to `rm`, providing significantly faster deletion for large directories. Learn more at [SUPERCILEX/fuc](https://github.com/SUPERCILEX/fuc).
 
 **Checksum verification:** Every `rmz` download is verified with SHA-256 before installation. Versions `3.2.1` (the default) and `3.2.0` have pinned checksums for x86_64 and aarch64, so configurations using these versions need no additional input. For any other version, set `rmz_sha256` to the asset's expected 64-character SHA-256 checksum. An explicit value overrides a built-in pin. Missing or malformed checksums and checksum mismatches prevent installation.
+
+**Strict mode** is off by default. Set `strict: true` to enable every strict check supported by the version of the action you use. Future versions may cover additional failures.
+
+Strict mode currently covers `rmz` setup. The action logs the cause and exits with status 1 for invalid `rmz` versions or checksums, unsupported architectures, failures creating the temporary download file, failed downloads, checksum mismatches, and installation or executable check failures. With `strict: false`, setup failures can still skip cleanup and report success.
 
 ## Size Savings
 

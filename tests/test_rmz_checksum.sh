@@ -38,11 +38,25 @@ while [[ $# -gt 0 ]]; do
 done
 printf '%s\n' "${URL}" >> "${CURL_LOG}"
 printf 'fake rmz payload\n' > "${OUTPUT}"
+if [[ "${FAKE_DOWNLOAD_FAILURE:-false}" == "true" ]]; then
+    exit 22
+fi
 EOF
 
 cat > "${FAKE_BIN}/sudo" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "${SUDO_LOG}"
+if [[ "${1:-}" == "install" && "${FAKE_INSTALL_FAILURE:-false}" == "true" ]]; then
+    exit 1
+fi
+EOF
+
+cat > "${FAKE_BIN}/mktemp" <<'EOF'
+#!/bin/bash
+if [[ $# -eq 0 && "${FAKE_DOWNLOAD_TEMP_FAILURE:-false}" == "true" ]]; then
+    exit 1
+fi
+/usr/bin/mktemp "$@"
 EOF
 
 cat > "${FAKE_BIN}/sha256sum" <<'EOF'
@@ -81,7 +95,7 @@ exit 0
 EOF
 
 chmod +x "${FAKE_BIN}/curl" "${FAKE_BIN}/sudo" "${FAKE_BIN}/sha256sum" \
-    "${FAKE_BIN}/uname" "${FAKE_BIN}/bc" "${FAKE_BIN}/rmz"
+    "${FAKE_BIN}/uname" "${FAKE_BIN}/bc" "${FAKE_BIN}/rmz" "${FAKE_BIN}/mktemp"
 
 run_case() {
     CASE_DIR="${WORK}/$1"
@@ -151,6 +165,19 @@ assert_file_empty() {
         ok "$2"
     else
         not_ok "$2" "expected empty file: $1"
+    fi
+}
+
+assert_case_status() {
+    local EXPECTED="$1"
+    local DESCRIPTION="$2"
+    local ACTUAL=0
+    shift 2
+    run_case "$@" || ACTUAL=$?
+    if [[ "${ACTUAL}" == "${EXPECTED}" ]]; then
+        ok "${DESCRIPTION}"
+    else
+        not_ok "${DESCRIPTION}" "expected status ${EXPECTED}; got ${ACTUAL}"
     fi
 }
 
@@ -233,6 +260,65 @@ assert_file_empty "${CASE_DIR}/sudo.log" "rm: does not install rmz"
 assert_file_empty "${CASE_DIR}/sha.log" "rm: does not require an rmz checksum"
 assert_contains "$(<"${CASE_DIR}/output.log")" "Total Recovered Space: 0 MB" \
     "rm: main script completes without new inputs"
+
+STRICT=false FAKE_DOWNLOAD_FAILURE=true \
+    assert_case_status 0 "best effort: a failed download still returns success" \
+    best-effort-download 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+assert_file_empty "${CASE_DIR}/sudo.log" "best effort: failed download never installs rmz"
+
+STRICT=true FAKE_DOWNLOAD_FAILURE=true \
+    assert_case_status 1 "strict: a failed download returns failure" \
+    strict-download 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+assert_file_contains "${CASE_DIR}/output.log" "Failed to download rmz from" \
+    "strict: reports the download failure"
+assert_file_empty "${CASE_DIR}/sudo.log" "strict: failed download never installs rmz"
+
+STRICT=true \
+    assert_case_status 1 "strict: rejects an invalid rmz version" \
+    strict-version invalid x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+STRICT=true \
+    assert_case_status 1 "strict: rejects an unsupported architecture" \
+    strict-arch 3.2.1 unsupported "${X86_64_3_2_1_SHA}" rmz ""
+STRICT=true \
+    assert_case_status 1 "strict: rejects a missing required checksum" \
+    strict-missing-sha 9.9.9 x86_64 "${CUSTOM_SHA}" rmz ""
+STRICT=true \
+    assert_case_status 1 "strict: rejects a malformed checksum" \
+    strict-malformed-sha 9.9.9 x86_64 "${CUSTOM_SHA}" rmz "invalid"
+STRICT=true \
+    assert_case_status 1 "strict: rejects a checksum mismatch" \
+    strict-mismatch 3.2.1 x86_64 "${CUSTOM_SHA}" rmz ""
+assert_file_empty "${CASE_DIR}/sudo.log" "strict: checksum mismatch never installs rmz"
+
+STRICT=true FAKE_DOWNLOAD_TEMP_FAILURE=true \
+    assert_case_status 1 "strict: cannot create the download file" \
+    strict-download-temp 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+assert_file_empty "${CASE_DIR}/curl.log" "strict: fails before curl if the temporary file fails"
+
+STRICT=false FAKE_INSTALL_FAILURE=true \
+    assert_case_status 0 "best effort: a failed installation still uses rmz on PATH" \
+    best-effort-install 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+assert_file_contains "${CASE_DIR}/output.log" "Total Recovered Space: 0 MB" \
+    "best effort: continues to cleanup if rmz is on PATH"
+
+STRICT=true FAKE_INSTALL_FAILURE=true \
+    assert_case_status 1 "strict: reports failed installation even if rmz is already on PATH" \
+    strict-install 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+assert_file_contains "${CASE_DIR}/output.log" "Failed to install rmz" \
+    "strict: identifies the installation failure"
+
+STRICT=true \
+    assert_case_status 0 "strict: accepts valid rmz setup" \
+    strict-success 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+STRICT=true \
+    assert_case_status 0 "strict: rm mode still succeeds without rmz setup" \
+    strict-rm 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rm ""
+assert_file_empty "${CASE_DIR}/curl.log" "strict: rm mode does not download rmz"
+
+STRICT=invalid \
+    assert_case_status 1 "rejects an invalid strict input" \
+    invalid-strict 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz ""
+assert_file_empty "${CASE_DIR}/curl.log" "invalid strict input fails before download"
 
 printf '%d assertions, %d failure(s)\n' "${TESTS_RUN}" "${TEST_FAILURES}"
 if [[ ${TEST_FAILURES} -gt 0 ]]; then

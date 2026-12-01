@@ -55,6 +55,10 @@ inputs:
     description: "SHA-256 checksum for the rmz binary; required for versions without a pinned checksum."
     required: false
     default: ""
+  strict:
+    description: "Enable all strict checks supported by this version. Currently applies to rmz setup."
+    required: false
+    default: "false"
   testing:
     description: "Testing (Use to develop locally)"
     required: false
@@ -92,4 +96,5 @@ runs:
         RM_CMD: ${{ inputs.rm_cmd }}
         RMZ_VERSION: ${{ inputs.rmz_version }}
         RMZ_SHA256: ${{ inputs.rmz_sha256 }}
+        STRICT: ${{ inputs.strict }}
         TESTING: ${{ inputs.testing }}

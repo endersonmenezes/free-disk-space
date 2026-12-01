@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+**Added:**
+- ✨ Add opt-in `strict` mode to fail the action on `rmz` setup errors ([#39](https://github.com/endersonmenezes/free-disk-space/issues/39))
+
 ---
 
 ## [v4.1.0] — 2026-11-23

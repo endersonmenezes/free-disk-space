@@ -21,12 +21,27 @@
 # RM_CMD: String (rm or rmz)
 # RMZ_VERSION: String (default: 3.2.1)
 # RMZ_SHA256: String (optional; required for unpinned rmz versions)
+# STRICT: Boolean (default: false)
 
 # Environment Variables
 # AGENT_TOOLSDIRECTORY: String
 # GITHUB_REF: String
 
+# End the run if rmz setup prevents cleanup. Strict mode makes the failure visible to CI.
+function exit_rmz_setup() {
+    printf '%s\n' "$1"
+    if [[ "${STRICT}" == "true" ]]; then
+        exit 1
+    fi
+    exit 0
+}
+
 # Validate Variables
+STRICT="${STRICT:-false}"
+if [[ "${STRICT}" != "true" && "${STRICT}" != "false" ]]; then
+    echo "Variable STRICT must be either 'true' or 'false'"
+    exit 1
+fi
 if [[ -z "${PRINCIPAL_DIR}" ]]; then
     echo "Variable PRINCIPAL_DIR is not set"
     exit 0
@@ -86,12 +101,10 @@ if [[ "${RM_CMD}" != "rm" && "${RM_CMD}" != "rmz" ]]; then
 fi
 if [[ "${RM_CMD}" == "rmz" ]]; then
     if [[ -z "${RMZ_VERSION}" ]]; then
-        echo "Variable RMZ_VERSION is required when RM_CMD=rmz"
-        exit 0
+        exit_rmz_setup "Variable RMZ_VERSION is required when RM_CMD=rmz"
     fi
     if ! [[ "${RMZ_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo "RMZ_VERSION must be a semantic version like X.Y.Z (got: ${RMZ_VERSION})"
-        exit 0
+        exit_rmz_setup "RMZ_VERSION must be a semantic version like X.Y.Z (got: ${RMZ_VERSION})"
     fi
 fi
 
@@ -141,7 +154,7 @@ if [[ "${RM_CMD}" == "rmz" ]]; then
     case "${arch}" in
         x86_64|amd64) ASSET="x86_64-unknown-linux-gnu-rmz" ;;
         aarch64|arm64) ASSET="aarch64-unknown-linux-gnu-rmz" ;;
-        *) echo "Unsupported arch: ${arch}"; exit 0 ;;
+        *) exit_rmz_setup "Unsupported arch: ${arch}" ;;
     esac
 
     EXPECTED_RMZ_SHA256="${RMZ_SHA256:-}"
@@ -160,38 +173,40 @@ if [[ "${RM_CMD}" == "rmz" ]]; then
                 EXPECTED_RMZ_SHA256="49f6aaddf00ac3e4ae2a7928d1d651ea708b0bedd577a94d08ece44414cf3a36"
                 ;;
             *)
-                echo "RMZ_SHA256 is required for unpinned rmz version ${RMZ_VERSION} (${ASSET})"
-                exit 0
+                exit_rmz_setup "RMZ_SHA256 is required for unpinned rmz version ${RMZ_VERSION} (${ASSET})"
                 ;;
         esac
     fi
     if ! [[ "${EXPECTED_RMZ_SHA256}" =~ ^[0-9a-fA-F]{64}$ ]]; then
-        echo "RMZ_SHA256 must be exactly 64 hexadecimal characters"
-        exit 0
+        exit_rmz_setup "RMZ_SHA256 must be exactly 64 hexadecimal characters"
     fi
 
     RMZ_RELEASE_URL="https://github.com/SUPERCILEX/fuc/releases/download/${RMZ_VERSION}/${ASSET}"
 
     # Download to a temporary file first so curl failures are detected, then install atomically
-    tmpfile=$(mktemp)
+    if ! tmpfile=$(mktemp); then
+        exit_rmz_setup "Failed to create a temporary file for the rmz download"
+    fi
     if ! curl -fsSL -o "${tmpfile}" "${RMZ_RELEASE_URL}"; then
-        echo "Failed to download rmz from ${RMZ_RELEASE_URL}"
         rm -f "${tmpfile}"
-        exit 0
+        exit_rmz_setup "Failed to download rmz from ${RMZ_RELEASE_URL}"
     fi
     if ! printf '%s  %s\n' "${EXPECTED_RMZ_SHA256}" "${tmpfile}" | sha256sum -c -; then
-        echo "rmz checksum verification failed; refusing installation"
         rm -f "${tmpfile}"
-        exit 0
+        exit_rmz_setup "rmz checksum verification failed; refusing installation"
     fi
-    sudo install -m 0755 "${tmpfile}" /usr/local/bin/rmz
+    RMZ_INSTALL_STATUS=0
+    sudo install -m 0755 "${tmpfile}" /usr/local/bin/rmz || RMZ_INSTALL_STATUS=$?
     rm -f "${tmpfile}"
+    # Best-effort mode can continue with an existing rmz executable if installation fails.
+    if [[ "${RMZ_INSTALL_STATUS}" -ne 0 && "${STRICT}" == "true" ]]; then
+        exit_rmz_setup "Failed to install rmz"
+    fi
 
     # Verify rmz is present and executable (same style as bc check)
     COMMAND_RMZ=$(command -v rmz || true)
     if ! [[ -x "${COMMAND_RMZ}" ]]; then
-        echo 'rmz is not installed or not executable.'
-        exit 0
+        exit_rmz_setup "rmz is not installed or not executable."
     fi
 fi
 
