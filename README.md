@@ -195,6 +195,8 @@ For faster file deletion, you can use `rmz` instead of the default `rm` command:
 
 **Checksum verification:** Every `rmz` download is verified with SHA-256 before installation. Versions `3.2.1` (the default) and `3.2.0` have pinned checksums for x86_64 and aarch64, so configurations using these versions need no additional input. For any other version, set `rmz_sha256` to the asset's expected 64-character SHA-256 checksum. An explicit value overrides a built-in pin. Missing or malformed checksums and checksum mismatches prevent installation.
 
+Failed `rmz` downloads get up to two retries with backoff, including after HTTP 618. Each attempt has a 15-second timeout, and curl stops starting new retries once 45 seconds have elapsed. If the download still fails, the action logs the failure and exits successfully before cleanup.
+
 ## Size Savings
 
 These numbers are no longer maintained by hand — every CI run publishes fresh results to the **live dashboard**:

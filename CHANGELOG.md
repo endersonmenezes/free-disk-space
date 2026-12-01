@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+**Fixed:**
+- 🐛 Retry failed `rmz` release downloads, including HTTP 618, with bounded attempts and timeouts ([#38](https://github.com/endersonmenezes/free-disk-space/issues/38))
+
 ---
 
 ## [v4.1.0] — 2026-11-23
