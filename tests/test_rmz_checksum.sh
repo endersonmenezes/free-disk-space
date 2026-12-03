@@ -1,6 +1,6 @@
 #!/bin/bash
-# Regression test: every rmz download must pass SHA-256 verification before
-# sudo install, while pinned defaults and the rm path remain compatible.
+# Regression test: rmz downloads use bounded retries and must pass SHA-256
+# verification before sudo install.
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." || exit 1; pwd)
 WORK=$(mktemp -d)
@@ -19,6 +19,7 @@ mkdir -p "${FAKE_BIN}"
 
 cat > "${FAKE_BIN}/curl" <<'EOF'
 #!/bin/bash
+printf '%s\n' "$*" > "${CURL_ARGS_LOG}"
 OUTPUT=""
 URL=""
 while [[ $# -gt 0 ]]; do
@@ -37,6 +38,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 printf '%s\n' "${URL}" >> "${CURL_LOG}"
+if [[ "${FAKE_CURL_STATUS}" != "0" ]]; then
+    exit "${FAKE_CURL_STATUS}"
+fi
 printf 'fake rmz payload\n' > "${OUTPUT}"
 if [[ "${FAKE_DOWNLOAD_FAILURE:-false}" == "true" ]]; then
     exit 22
@@ -104,6 +108,7 @@ run_case() {
     local ACTUAL_SHA="$4"
     local COMMAND="$5"
     local PROVIDED_SHA="$6"
+    local CURL_STATUS="${7:-0}"
     mkdir -p "${CASE_DIR}"
     : > "${CASE_DIR}/curl.log"
     : > "${CASE_DIR}/sudo.log"
@@ -112,6 +117,7 @@ run_case() {
         cd "${CASE_DIR}" || exit 1
         env PATH="${FAKE_BIN}:${PATH}" \
             FAKE_ARCH="${ARCH}" FAKE_SHA256="${ACTUAL_SHA}" \
+            FAKE_CURL_STATUS="${CURL_STATUS}" CURL_ARGS_LOG="${CASE_DIR}/curl-args.log" \
             CURL_LOG="${CASE_DIR}/curl.log" SUDO_LOG="${CASE_DIR}/sudo.log" \
             SHA_LOG="${CASE_DIR}/sha.log" \
             PRINCIPAL_DIR="${CASE_DIR}" TESTING=false ANDROID_FILES=false \
@@ -187,6 +193,9 @@ assert_file_equals "${CASE_DIR}/sha.log" "${X86_64_3_2_1_SHA}" \
 assert_file_equals "${CASE_DIR}/curl.log" \
     "https://github.com/SUPERCILEX/fuc/releases/download/3.2.1/x86_64-unknown-linux-gnu-rmz" \
     "3.2.1 x86_64: downloads the new default asset"
+assert_file_contains "${CASE_DIR}/curl-args.log" \
+    "-fsSL --retry 2 --retry-all-errors --retry-max-time 45 --max-time 15" \
+    "rmz download: retries HTTP 618 with bounded attempts and timeouts"
 assert_file_contains "${CASE_DIR}/sudo.log" "install -m 0755" \
     "3.2.1 x86_64: valid checksum permits installation"
 
@@ -216,6 +225,17 @@ assert_file_equals "${CASE_DIR}/curl.log" \
     "3.2.0 aarch64: legacy version keeps its asset"
 assert_file_contains "${CASE_DIR}/sudo.log" "install -m 0755" \
     "3.2.0 aarch64: valid checksum permits installation"
+
+if run_case download-failure 3.2.1 x86_64 "${X86_64_3_2_1_SHA}" rmz "" 22; then
+    ok "failed download: preserves the successful exit status"
+else
+    not_ok "failed download: preserves the successful exit status" "expected exit status 0"
+fi
+assert_file_empty "${CASE_DIR}/sha.log" "failed download: skips checksum verification"
+assert_file_empty "${CASE_DIR}/sudo.log" "failed download: never invokes sudo install"
+assert_contains "$(<"${CASE_DIR}/output.log")" \
+    "Failed to download rmz from" \
+    "failed download: reports the download failure"
 
 run_case checksum-mismatch 3.2.1 x86_64 "${CUSTOM_SHA}" rmz ""
 assert_file_equals "${CASE_DIR}/sha.log" "${X86_64_3_2_1_SHA}" \

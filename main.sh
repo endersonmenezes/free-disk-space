@@ -187,7 +187,10 @@ if [[ "${RM_CMD}" == "rmz" ]]; then
     if ! tmpfile=$(mktemp); then
         exit_rmz_setup "Failed to create a temporary file for the rmz download"
     fi
-    if ! curl -fsSL -o "${tmpfile}" "${RMZ_RELEASE_URL}"; then
+    # GitHub release downloads can return HTTP 618, which requires --retry-all-errors.
+    # Leave time to start the last retry after two timeouts, including some slack for Retry-After.
+    if ! curl -fsSL --retry 2 --retry-all-errors --retry-max-time 45 --max-time 15 \
+        -o "${tmpfile}" "${RMZ_RELEASE_URL}"; then
         rm -f "${tmpfile}"
         exit_rmz_setup "Failed to download rmz from ${RMZ_RELEASE_URL}"
     fi
