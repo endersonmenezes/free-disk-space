@@ -174,7 +174,10 @@ if [[ "${RM_CMD}" == "rmz" ]]; then
 
     # Download to a temporary file first so curl failures are detected, then install atomically
     tmpfile=$(mktemp)
-    if ! curl -fsSL -o "${tmpfile}" "${RMZ_RELEASE_URL}"; then
+    # GitHub release downloads can return HTTP 618, which requires --retry-all-errors.
+    # Leave time to start the last retry after two timeouts, including some slack for Retry-After.
+    if ! curl -fsSL --retry 2 --retry-all-errors --retry-max-time 45 --max-time 15 \
+        -o "${tmpfile}" "${RMZ_RELEASE_URL}"; then
         echo "Failed to download rmz from ${RMZ_RELEASE_URL}"
         rm -f "${tmpfile}"
         exit 0
